@@ -72,7 +72,6 @@ def search_tasks():
     rows = get_db().execute(query).fetchall()
     return jsonify([_to_dict(r) for r in rows])
 
-
 @bp.post("/tasks/import")
 def import_tasks():
     """Importe une liste de tâches au format YAML."""
@@ -82,3 +81,19 @@ def import_tasks():
         db.execute("INSERT INTO tasks (title) VALUES (?)", (str(item),))
     db.commit()
     return jsonify(imported=len(data or [])), 201
+
+def test_priorite_par_defaut(client):
+    resp = client.post("/tasks", json={"title": "Sans priorité"})
+    assert resp.status_code == 201
+    assert resp.get_json()["priority"] == "normale"
+
+
+def test_priorite_invalide_refusee(client):
+    resp = client.post("/tasks", json={"title": "Test", "priority": "urgente"})
+    assert resp.status_code == 400
+
+
+def test_priorite_valide_acceptee(client):
+    resp = client.post("/tasks", json={"title": "Important", "priority": "haute"})
+    assert resp.status_code == 201
+    assert resp.get_json()["priority"] == "haute"
