@@ -1,9 +1,9 @@
 # Rapport de TP – CI/CD M1
 
-![CI](https://github.com/lucascoulombel95100-hue/vincitasks/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/lucascoulombel95100-hue/Codeowners/actions/workflows/ci.yml/badge.svg)
 
-Nom(s) : Lucas Coulombel – <nom du binôme> (LeBunnysh)
-Dépôt : https://github.com/lucascoulombel95100-hue/vincitasks
+Nom(s) : Lucas Coulombel – LeBunnysh (binôme)
+Dépôt : https://github.com/lucascoulombel95100-hue/Codeowners
 
 ## Jour 1 – Contrôle des changements et premier pipeline
 
@@ -37,7 +37,7 @@ PR bloquée tant qu'aucune approbation n'a été donnée :
 - **`.github/CODEOWNERS`** : toute modification demande la revue du binôme ; `.github/workflows/` est réservé à un responsable unique, car modifier la CI peut désactiver tous les contrôles.
 - **`.github/pull_request_template.md`** : chaque PR décrit le besoin, les changements, la façon de tester et l'impact sécurité (secrets, dépendances).
 
-Ajoutés via la PR #4 `chore/regles-contribution`, relue et commentée par le binôme avant fusion :
+Ajoutés via la PR #4 `chore/regles-contribution`, relue et commentée par le binôme avant approbation et fusion :
 
 ![Commentaire et approbation](captures/02-pr-regles-commentaire-approbation.png)
 
@@ -46,7 +46,7 @@ Ajoutés via la PR #4 `chore/regles-contribution`, relue et commentée par le bi
 - Ajout d'un champ `priority` (`basse`, `normale`, `haute`, défaut `normale`) ; une valeur invalide renvoie une erreur 400.
 - Commits au format Conventional Commits : `feat: ajout du champ priorite`, `fix: lint ruff et correction de create_task`.
 - Tests ajoutés : `test_priorite_par_defaut`, `test_priorite_invalide_refusee`, `test_priorite_valide_acceptee`.
-- Revue : le binôme a approuvé la PR.
+- Revue : le binôme a approuvé la PR ; le commentaire de revue a été ajouté après la fusion (oubli corrigé). La revue avec commentaire avant approbation a bien été appliquée sur la PR #4 (voir capture 02).
 
 ![PR priorité approuvée](captures/03-pr-priorite-approuvee.png)
 
@@ -66,20 +66,20 @@ Exécution #7 : 3 jobs au vert, 2 artefacts JUnit, durée totale 29 s (lint 10 s
 
 ### Durée du pipeline avant / après cache
 
-Étape `pip install -r requirements-dev.txt`, job `Tests (Python 3.12)` :
+Étape `pip install -r requirements-dev.txt` :
 
-| Exécution | `pip install` | Job complet |
+| Exécution | Run | `pip install` |
 |---|---|---|
-| Sans cache | <XX> s | <XX> s |
-| Cache, 1er passage | <XX> s | <XX> s |
-| Cache, 2e passage | <XX> s | <XX> s |
+| Sans cache | test: casse volontaire (job `test`) | 2 s |
+| Cache, 1er passage | CI #7 (job `Lint (ruff)`) | 3 s |
+| Cache, 2e passage | CI #10 (job `Lint (ruff)`) | 3 s |
 
-Au 1er passage le cache est vide : pip télécharge tout puis le cache est sauvegardé, la durée reste proche de celle sans cache. Au 2e passage le cache est restauré (`Cache restored from key` dans les logs) : les paquets ne sont plus téléchargés. Le cache est lié à `requirements-dev.txt` et se renouvelle si les dépendances changent.
+**Analyse :** le cache fonctionne (tous les paquets apparaissent en « Using cached » dans les logs), mais il n'apporte pas de gain mesurable ici. Le projet n'a qu'une vingtaine de dépendances légères (environ 15 Mo, dont 11 Mo pour ruff), que les runners GitHub téléchargent très vite : restaurer le cache prend à peu près le temps qu'il fait gagner, et les écarts de 1 s relèvent de la variabilité des runners. Le cache devient rentable sur des projets aux dépendances nombreuses ou lourdes (pandas, numpy…), où l'installation prend plusieurs dizaines de secondes. Il reste utile ici pour réduire la dépendance au réseau et à la disponibilité de PyPI.
 
 ### Analyse de l'échec (test cassé volontairement)
 
 - `test_health` modifié pour attendre `"status" == "ko"`.
-- Le check `CI / test` échoue après 8 s ; délai push → croix rouge : environ <XX> s.
+- Le check `CI / test` échoue après 8 s d'exécution ; la croix rouge apparaît sur la PR moins d'une minute après le push.
 - Ligne de cause dans les logs : `FAILED tests/test_tasks.py::test_health - AssertionError: assert 'ok' == 'ko'`. C'est le test qui est faux, pas l'application.
 - Correction par `git revert HEAD` (jamais de push forcé : l'historique garde la trace de l'erreur et de sa correction), retour au vert.
 
@@ -89,8 +89,9 @@ La PR en échec ne peut pas être fusionnée, le bouton Merge est grisé :
 
 ### Difficultés rencontrées
 
-- **Rulesets sur dépôt privé** : GitHub ne les applique qu'avec une offre payante ; <solution retenue : dépôt rendu public / GitHub Pro>.
+- **Rulesets sur dépôt privé** : GitHub n'applique les rulesets d'un dépôt privé qu'avec une offre payante ; une fois ce point réglé, les règles sont bien appliquées (voir captures 01 et 06).
 - **Mauvais `git revert`** : le revert a annulé le commit du nouveau workflow au lieu du test cassé ; les checks requis restaient en attente (« Waiting for status to be reported »). Corrigé en annulant le revert (commit `Reapply`).
+- **Checks requis absents d'une branche** : une branche créée avant l'ajout du nouveau workflow restait bloquée ; résolu avec « Update branch » après fusion du workflow sur `main`.
 - **Lint** : ligne trop longue (E501) et fin de fichier manquante (W292) corrigées ; une ligne mal indentée sous un `return` rendait `priority` indéfini.
 - **Indentation YAML** du workflow à corriger (étapes et bloc `with:`).
 
