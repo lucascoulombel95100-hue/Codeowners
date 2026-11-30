@@ -5,9 +5,16 @@ from app.db import get_db
 
 bp = Blueprint("api", __name__)
 
+PRIORITES = ("basse", "normale", "haute")  # NEW
+
 
 def _to_dict(row):
-    return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "done": bool(row["done"]),
+        "priority": row["priority"],  # NEW
+    }
 
 
 @bp.get("/health")
@@ -27,8 +34,13 @@ def create_task():
     title = str(data.get("title", "")).strip()
     if not title:
         return jsonify(error="Le champ 'title' est obligatoire"), 400
+    priority = str(data.get("priority", "normale")).strip().lower()  # NEW
+    if priority not in PRIORITES:  # NEW
+        return jsonify(error=f"Le champ 'priority' doit valoir : {', '.join(PRIORITES)}"), 400  # NEW
     db = get_db()
-    cur = db.execute("INSERT INTO tasks (title) VALUES (?)", (title,))
+    cur = db.execute(
+        "INSERT INTO tasks (title, priority) VALUES (?, ?)", (title, priority)  # NEW
+    )
     db.commit()
     row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
     return jsonify(_to_dict(row)), 201
