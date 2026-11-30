@@ -5,9 +5,16 @@ from app.db import get_db
 
 bp = Blueprint("api", __name__)
 
+PRIORITES = ("basse", "normale", "haute")  # NEW
+
 
 def _to_dict(row):
-    return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "done": bool(row["done"]),
+        "priority": row["priority"],  # NEW
+    }
 
 
 @bp.get("/health")
@@ -27,8 +34,13 @@ def create_task():
     title = str(data.get("title", "")).strip()
     if not title:
         return jsonify(error="Le champ 'title' est obligatoire"), 400
+    priority = str(data.get("priority", "normale")).strip().lower()
+    if priority not in PRIORITES:
+        return jsonify(error="priority doit valoir : basse, normale ou haute"), 400
     db = get_db()
-    cur = db.execute("INSERT INTO tasks (title) VALUES (?)", (title,))
+    cur = db.execute(
+        "INSERT INTO tasks (title, priority) VALUES (?, ?)", (title, priority)
+    )
     db.commit()
     row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
     return jsonify(_to_dict(row)), 201
@@ -60,7 +72,6 @@ def search_tasks():
     rows = get_db().execute(query).fetchall()
     return jsonify([_to_dict(r) for r in rows])
 
-
 @bp.post("/tasks/import")
 def import_tasks():
     """Importe une liste de tâches au format YAML."""
@@ -70,3 +81,4 @@ def import_tasks():
         db.execute("INSERT INTO tasks (title) VALUES (?)", (str(item),))
     db.commit()
     return jsonify(imported=len(data or [])), 201
+
