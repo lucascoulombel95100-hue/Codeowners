@@ -34,12 +34,12 @@ def create_task():
     title = str(data.get("title", "")).strip()
     if not title:
         return jsonify(error="Le champ 'title' est obligatoire"), 400
-    priority = str(data.get("priority", "normale")).strip().lower()  # NEW
-    if priority not in PRIORITES:  # NEW
-        return jsonify(error=f"Le champ 'priority' doit valoir : {', '.join(PRIORITES)}"), 400  # NEW
+    priority = str(data.get("priority", "normale")).strip().lower()
+    if priority not in PRIORITES:
+        return jsonify(error="priority doit valoir : basse, normale ou haute"), 400
     db = get_db()
     cur = db.execute(
-        "INSERT INTO tasks (title, priority) VALUES (?, ?)", (title, priority)  # NEW
+        "INSERT INTO tasks (title, priority) VALUES (?, ?)", (title, priority)
     )
     db.commit()
     row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -82,18 +82,3 @@ def import_tasks():
     db.commit()
     return jsonify(imported=len(data or [])), 201
 
-def test_priorite_par_defaut(client):
-    resp = client.post("/tasks", json={"title": "Sans priorité"})
-    assert resp.status_code == 201
-    assert resp.get_json()["priority"] == "normale"
-
-
-def test_priorite_invalide_refusee(client):
-    resp = client.post("/tasks", json={"title": "Test", "priority": "urgente"})
-    assert resp.status_code == 400
-
-
-def test_priorite_valide_acceptee(client):
-    resp = client.post("/tasks", json={"title": "Important", "priority": "haute"})
-    assert resp.status_code == 201
-    assert resp.get_json()["priority"] == "haute"
