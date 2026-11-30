@@ -34,12 +34,12 @@ def create_task():
     title = str(data.get("title", "")).strip()
     if not title:
         return jsonify(error="Le champ 'title' est obligatoire"), 400
-    priority = str(data.get("priority", "normale")).strip().lower()  # NEW
-    if priority not in PRIORITES:  # NEW
-        return jsonify(error=f"Le champ 'priority' doit valoir : {', '.join(PRIORITES)}"), 400  # NEW
+    priority = str(data.get("priority", "normale")).strip().lower()
+    if priority not in PRIORITES:
+        return jsonify(error="priority doit valoir : basse, normale ou haute"), 400
     db = get_db()
     cur = db.execute(
-        "INSERT INTO tasks (title, priority) VALUES (?, ?)", (title, priority)  # NEW
+        "INSERT INTO tasks (title, priority) VALUES (?, ?)", (title, priority)
     )
     db.commit()
     row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -72,7 +72,6 @@ def search_tasks():
     rows = get_db().execute(query).fetchall()
     return jsonify([_to_dict(r) for r in rows])
 
-
 @bp.post("/tasks/import")
 def import_tasks():
     """Importe une liste de tâches au format YAML."""
@@ -82,3 +81,4 @@ def import_tasks():
         db.execute("INSERT INTO tasks (title) VALUES (?)", (str(item),))
     db.commit()
     return jsonify(imported=len(data or [])), 201
+
