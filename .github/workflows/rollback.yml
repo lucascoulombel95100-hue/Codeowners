@@ -1,0 +1,65 @@
+name: Rollback production
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version à restaurer (ex. 1.0.0)"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  rollback:
+    name: Retour arrière en production
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ inputs.version }}
+      IMAGE_NAME: ghcr.io/lucascoulombel95100-hue/codeowners
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Valider le format de la version
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version invalide : '$VERSION' (format attendu : X.Y.Z)"
+            exit 1
+          fi
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tirer l'image demandée
+        run: |
+          if ! docker pull "${IMAGE_NAME}:${VERSION}"; then
+            echo "::error::L'image ${IMAGE_NAME}:${VERSION} n'existe pas"
+            exit 1
+          fi
+
+      - name: Déployer
+        run: bash scripts/deploy.sh production "${IMAGE_NAME}:${VERSION}"
+
+      - name: Test de fumée
+        run: bash scripts/smoke-test.sh "$VERSION"
+
+      - name: Résumé du retour arrière
+        run: |
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE_NAME}:${VERSION}")
+          {
+            echo "## Retour arrière en production ✅"
+            echo ""
+            echo "| Élément | Valeur |"
+            echo "|---|---|"
+            echo "| Version restaurée | \`${VERSION}\` |"
+            echo "| Image | \`${DIGEST}\` |"
+            echo "| Déclenché par | ${{ github.actor }} |"
+            echo "| Fin du test de fumée | $(date -u '+%Y-%m-%d %H:%M:%S UTC') |"
+          } >> "$GITHUB_STEP_SUMMARY"
