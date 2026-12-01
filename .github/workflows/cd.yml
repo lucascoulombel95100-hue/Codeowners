@@ -107,3 +107,17 @@ jobs:
             echo "| Commit | \`${{ github.sha }}\` |"
             echo "| Auteur | ${{ github.actor }} |"
           } >> "$GITHUB_STEP_SUMMARY"
+  release:
+    name: Publication de la release
+    needs: deploy-production
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Créer la release GitHub
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
