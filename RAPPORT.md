@@ -44,7 +44,10 @@ VinciTasks est une API Flask minimale (création, consultation, complétion et r
 | Cache pip et mesures | ✅ | §1.5 |
 | Checks obligatoires et blocage d'une PR en échec | ✅ | §1.6, capture 06 |
 | Image Docker multi-stage, non root, healthcheck | ✅ | §2.1, captures j2-01, j2-02 |
-| Publication sur ghcr.io et déploiement recette → production | ✅ | §2.3 à 2.4, capture j2-05 |
+| Publication sur ghcr.io et déploiement recette → production | ✅ | §2.3 à 2.4, captures j2-04, j2-05 |
+| Première version v1.0.0, tag vs digest | ✅ | §2.5 |
+| Release v1.1.0 automatique et justification semver | ✅ | §2.6, capture j2-06 |
+| Retour arrière fonctionnel, temps de restauration mesuré | ✅ | §2.7, capture j2-07 |
 
 ---
 
@@ -220,6 +223,56 @@ Run observé : **1 min 26 s** de bout en bout. Version déployée `sha-eb05ccb`,
 
 ![Résumé du déploiement](captures/j2-05-resume-deploiement.png)
 
+### 2.5 Première version : tag et digest
+
+La version `v1.0.0` a été créée par un tag Git annoté poussé sur `main` ; le pipeline CD a publié l'image correspondante avec les tags `1.0.0` et `sha-25d42e7`.
+
+| Élément | Valeur |
+|---|---|
+| Tag Git | `v1.0.0` (commit `25d42e7`) |
+| Image | `ghcr.io/lucascoulombel95100-hue/codeowners:1.0.0` |
+| Digest | `sha256:84043b758a75eb6b94c4eb3993b821b056aeb1e30f273a3fd87073f442552d24` |
+
+**Tag ou digest.** Un tag (`1.0.0`, `sha-25d42e7`) est un nom lisible et **mobile** : il peut être réattribué à une autre image, volontairement ou par erreur. Un digest (`sha256:…`) est l'empreinte cryptographique du contenu de l'image : il est **immuable** et désigne toujours exactement les mêmes octets, c'est pourquoi le déploiement se fait par digest.
+
+### 2.6 Release automatique v1.1.0
+
+Un job `release` s'exécute uniquement sur les tags (`if: startsWith(github.ref, 'refs/tags/v')`), après la production, avec la seule permission `contents: write`. Il crée la release GitHub avec des notes générées à partir des Pull Requests (`gh release create --generate-notes --verify-tag`).
+
+**Justification semver.** La v1.1.0 ajoute le champ `priority` : c'est une **fonctionnalité nouvelle et rétrocompatible**. Les clients existants continuent de fonctionner sans modification, puisque le champ est optionnel (valeur par défaut `normale`) et qu'aucun comportement existant n'est supprimé ni modifié. Selon le versionnement sémantique, cela correspond à un incrément **mineur** (1.0.0 → 1.1.0) : ni correctif seul (patch), ni rupture de compatibilité (majeur).
+
+![Release v1.1.0](captures/j2-06-release-v1.1.0.png)
+
+### 2.7 Retour arrière et exercice d'incident
+
+**Workflow `rollback.yml`** (déclenchement manuel, entrée obligatoire `version`) :
+
+| Étape | Rôle |
+|---|---|
+| Environnement `production` | Le retour arrière passe par la même approbation que la mise en production. |
+| Validation du format `X.Y.Z` | Refus des saisies invalides ; la valeur est passée par variable d'environnement, jamais interpolée directement dans un script (prévention d'injection). |
+| `docker pull` de `codeowners:<version>` | Échec explicite si l'image n'existe pas. |
+| Déploiement puis test de fumée | Vérifie que la version restaurée répond et affiche le bon numéro. |
+| Résumé horodaté | Trace la version restaurée, le digest, l'auteur et l'heure de fin du test de fumée. |
+| Permissions | `permissions: {}` au niveau du workflow, `contents: read` et `packages: read` pour le job. |
+
+**Scénario :** la 1.1.0 est déclarée défectueuse par le support ; retour à la 1.0.0.
+
+| Jalon | Heure (Paris) |
+|---|---|
+| Décision de retour arrière | 14:02 |
+| Test de fumée réussi sur la 1.0.0 | 14:03:47 |
+| **Temps de restauration mesuré** | **environ 1 min 47 s** |
+
+Le run lui-même a duré 25 s (dont 10 s pour le job de déploiement) ; le reste correspond au déclenchement manuel et à l'approbation.
+
+**Deux pistes pour réduire ce temps :**
+
+1. **Raccourcir la décision et le déclenchement** : préparer une procédure écrite (runbook) avec la commande prête à l'emploi (`gh workflow run rollback.yml -f version=1.0.0`), et désigner à l'avance l'approbateur d'astreinte pour supprimer l'attente humaine.
+2. **Automatiser la détection et le retour** : surveiller `/health` et le taux d'erreur après chaque déploiement, et déclencher automatiquement le retour à la dernière version saine en cas d'échec ; ou adopter un déploiement blue/green, où le retour arrière se réduit à rebasculer le trafic vers l'ancienne version restée active.
+
+![Retour arrière vers la 1.0.0](captures/j2-07-retour-arriere.png)
+
 ---
 
 ## Difficultés rencontrées et enseignements
@@ -231,6 +284,7 @@ Run observé : **1 min 26 s** de bout en bout. Version déployée `sha-eb05ccb`,
 | PR bloquées malgré l'approbation | Branches créées avant la fusion du nouveau workflow sur `main` | Fusion du workflow, puis « Update branch » | Les noms des checks requis doivent exister sur la branche testée. |
 | `.github` ignoré par Git | Contenu du `.dockerignore` collé dans le `.gitignore` | `.gitignore` restauré | `.gitignore` et `.dockerignore` ont des rôles distincts. |
 | Dockerfile introuvable en CI | Fichier nommé `dockerfile` (macOS ignore la casse, Linux non) | Renommage en `Dockerfile` | Tester les noms de fichiers dans l'environnement cible. |
+| Release v1.1.0 non créée | Tag posé sur un commit antérieur à l'ajout du job `release` | Tag supprimé (local et distant) puis recréé sur `main` à jour | Un tag déclenche le workflow tel qu'il existe **dans le commit tagué**. |
 | Erreurs de lint | Ligne trop longue (E501), fin de fichier (W292), indentation sous un `return` | Corrections, vérification locale avec `ruff` | Lancer lint et tests en local avant de pousser. |
 
 ## Points de vigilance sécurité
@@ -247,7 +301,7 @@ Deux vulnérabilités présentes dans le code de départ ont été relevées ; l
 Par souci de transparence, les écarts suivants par rapport à l'énoncé sont signalés :
 
 - **Revue de la PR « priorité » (#5)** : la PR a été approuvée sans commentaire avant fusion ; le commentaire de revue a été ajouté après coup. Le processus attendu, commentaire puis approbation, est démontré sur la PR #4 (capture 02).
-- **Approbation de la production** : sur le run présenté, l'approbation a été donnée par le propriétaire du dépôt et non par le binôme. En fonctionnement réel, seul le binôme figure dans les *Required reviewers*, avec *Prevent self-review* activé et sans contournement administrateur.
+- **Approbation de la production** : sur les runs présentés (déploiement et retour arrière), l'approbation a été donnée par le propriétaire du dépôt et non par le binôme. En fonctionnement réel, seul le binôme figure dans les *Required reviewers*, avec *Prevent self-review* activé et sans contournement administrateur.
 - **Cache pip** : aucun gain mesurable sur ce projet (voir §1.5).
 - **Déploiement** : recette et production tournent sur des runners éphémères ; le TP démontre la chaîne de déploiement, pas un hébergement persistant.
 
@@ -278,3 +332,5 @@ Par souci de transparence, les écarts suivants par rapport à l'énoncé sont s
 | j2-03 | `j2-03-taille-images.png` | Comparaison slim / complète |
 | j2-04 | `j2-04-attente-approbation.png` | Attente d'approbation production |
 | j2-05 | `j2-05-resume-deploiement.png` | Résumé du déploiement en production |
+| j2-06 | `j2-06-release-v1.1.0.png` | Release v1.1.0 publiée automatiquement |
+| j2-07 | `j2-07-retour-arriere.png` | Retour arrière vers la 1.0.0 |
