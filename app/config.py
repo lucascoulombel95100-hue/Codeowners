@@ -1,5 +1,6 @@
 import os
 
+
 #changer les secret
 class Config:
     DATABASE = os.environ.get("VINCITASKS_DB", "vincitasks.db")
