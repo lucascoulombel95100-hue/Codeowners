@@ -90,8 +90,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Déployer par digest
-        run: bash scripts/deploy.sh production "${{ needs.image.outputs.ref }}"
-
+        run: bash scripts/deploy.sh production "..."
+        env:
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          
       - name: Test de fumée
         run: bash scripts/smoke-test.sh "${{ needs.image.outputs.version }}"
 
