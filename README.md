@@ -1,5 +1,3 @@
-![CI](https://github.com/lucascoulombel95100-hue/vincitasks/actions/workflows/ci.yml/badge.svg)
-
 # VinciTasks
 
 API de gestion de tâches utilisée comme fil rouge du module **CI/CD – M1** (Mastère DevOps, Sup de Vinci 2026-2027).
@@ -49,4 +47,4 @@ python wsgi.py                   # API sur http://localhost:8000
 
 ### Capture – Étape 4
 
-![PR avec revue du binôme](captures/etape4-revue-pr.png)
+![PR avec revue du binôme](captures/etape4-revue-pr.png) 
