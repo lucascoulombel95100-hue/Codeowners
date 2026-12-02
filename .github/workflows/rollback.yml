@@ -21,8 +21,11 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       IMAGE_NAME: ghcr.io/lucascoulombel95100-hue/codeowners
+      ACTOR: ${{ github.actor }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Valider le format de la version
         run: |
@@ -46,6 +49,8 @@ jobs:
 
       - name: Déployer
         run: bash scripts/deploy.sh production "${IMAGE_NAME}:${VERSION}"
+        env:
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
 
       - name: Test de fumée
         run: bash scripts/smoke-test.sh "$VERSION"
@@ -60,6 +65,6 @@ jobs:
             echo "|---|---|"
             echo "| Version restaurée | \`${VERSION}\` |"
             echo "| Image | \`${DIGEST}\` |"
-            echo "| Déclenché par | ${{ github.actor }} |"
+            echo "| Déclenché par | ${ACTOR} |"
             echo "| Fin du test de fumée | $(date -u '+%Y-%m-%d %H:%M:%S UTC') |"
           } >> "$GITHUB_STEP_SUMMARY"
