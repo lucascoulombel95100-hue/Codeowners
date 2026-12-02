@@ -1,0 +1,13 @@
+# Exceptions Trivy – règle PSSI R8
+# Toute exception est justifiée, validée par le RSSI et limitée à 30 jours maximum.
+# Format : identifiant, puis commentaires (justification, validé par, date d'expiration).
+# Une exception expirée doit être supprimée ou renouvelée après une nouvelle validation.
+
+# --- EXEMPLE FICTIF (démonstration du format, aucune vulnérabilité réelle ignorée) ---
+# Identifiant   : CVE-2026-00000
+# Composant     : libexemple (image de base Debian)
+# Justification : aucun correctif publié par Debian ; la fonction vulnérable n'est pas
+#                 appelée par VinciTasks ; surveillance hebdomadaire par le scan planifié.
+# Validé par    : RSSI VinciTasks (validation fictive), le 2026-12-02
+# Expiration    : 2027-01-01 (30 jours)
+# CVE-2026-00000 exp:2027-01-01

@@ -52,6 +52,9 @@ VinciTasks est une API Flask minimale (création, consultation, complétion et r
 | Secrets externalisés, détection sur 3 niveaux | ✅ | §3.3, §3.4, captures j3-01 à j3-06 |
 | Workflows durcis, Dependabot | ✅ | §3.5, §3.6, captures j3-07, j3-08 |
 | Pipeline de sécurité bloquant, problèmes détectés | ✅ | §3.7, §3.8, captures j3-09, j3-10 |
+| Failles corrigées avec tests de non-régression (échec puis succès) | ✅ | §3.9, captures j3-11, j3-12 |
+| Dépendances et image sans vulnérabilité, exception documentée | ✅ | §3.10, §3.11, captures j3-13, j3-14 |
+| Matrice de conformité PSSI | ✅ | §3.12 |
 
 ---
 
@@ -457,7 +460,7 @@ Les étapes de rapport utilisent `if: always()` : même si pip-audit échoue, Tr
 
 ![Checks obligatoires de main](captures/j3-09-checks-obligatoires.png)
 
-Exécution sur le code actuel : le workflow **échoue**, comme attendu. Aucune PR ne peut plus être fusionnée tant que ces problèmes ne sont pas corrigés.
+Exécution sur le code actuel : le workflow **échoue**, comme attendu. Aucune PR ne peut plus être fusionnée tant que ces problèmes ne sont pas corrigés : ils le sont dans la branche `fix/securite` (voir 3.9 et 3.10).
 
 ![Pipeline de sécurité en échec sur le code actuel](captures/j3-10-securite-echec.png)
 
@@ -484,16 +487,94 @@ Soit **3 anomalies de code**, **14 vulnérabilités uniques** dans 4 dépendance
 
 Les alertes Semgrep sont consultables dans **Security › Code scanning**.
 
-### 3.9 Bilan Jour 3
+### 3.9 Remédiation du code et tests de non-régression
+
+Branche `fix/securite`. Méthode imposée : **le test d'abord**. On constate qu'il échoue sur l'ancien code, puis on corrige et on constate qu'il passe. Les tests sont dans `tests/test_security.py`.
+
+| Faille | Test de non-régression | Correction |
+|---|---|---|
+| Injection SQL (B608) | `?q=' OR '1'='1` ne doit renvoyer **aucune** tâche | Requête paramétrée : `WHERE title LIKE ?` avec `(f"%{q}%",)` ; `q` est transmis comme donnée, jamais interprété comme du SQL |
+| Désérialisation YAML (B506) | Un document `!!python/object/apply:os.system` doit être refusé (**400**) | `yaml.safe_load`, qui n'instancie que des types simples ; erreur YAML ou document qui n'est pas une liste → 400 |
+| Serveur de développement (B104) | Pas de `debug=True` ni d'écoute sur `0.0.0.0` dans `wsgi.py` | `host="127.0.0.1"`, debug activé seulement si `FLASK_DEBUG=1` |
+
+Deux tests de contrôle vérifient que la correction ne casse pas l'usage normal : une recherche légitime et l'import d'une liste YAML simple.
+
+**Avant correction : 4 échecs, 2 succès.** L'injection renvoie bien la tâche « Tâche confidentielle », et l'import YAML malveillant est accepté (201).
+
+![Tests de sécurité en échec sur l'ancien code](captures/j3-11-tests-securite-echec.png)
+
+**Après correction : 6 succès sur 6**, l'ensemble de la suite passe (15 tests), et Bandit ne remonte plus aucune anomalie (`No issues identified`).
+
+![Tests de sécurité au vert après correction](captures/j3-12-tests-securite-succes.png)
+
+Le conteneur reste servi par gunicorn sur `0.0.0.0:8000` : c'est voulu, l'exposition étant contrôlée par Docker. Seul le serveur de développement Flask est concerné par B104.
+
+### 3.10 Mise à jour des dépendances
+
+| Paquet | Avant | Après | Vulnérabilités corrigées |
+|---|---|---|---|
+| Flask | 3.0.3 | 3.1.3 | 1 |
+| Werkzeug | 3.0.3 | 3.1.9 | 7 |
+| Jinja2 | 3.1.4 | 3.1.6 | 3 |
+| requests | 2.31.0 | 2.33.0 | 3 |
+| PyYAML | 6.0.2 | 6.0.4 | – (version proposée par Dependabot) |
+| gunicorn | 22.0.0 | 22.0.0 | – (aucune vulnérabilité ; la version 27 est une montée majeure, à valider en recette) |
+
+Les versions retenues sont celles indiquées par pip-audit et proposées par les PR Dependabot. Les 15 tests passent toujours avec ces versions.
+
+**Image de base :** la vulnérabilité `CVE-2026-124851` (`libzstd1`) disposait d'un correctif Debian. Le `Dockerfile` applique désormais les mises à jour de sécurité du système dans l'image finale (`apt-get upgrade`, puis nettoyage du cache apt), avant le passage à l'utilisateur non root.
+
+**Résultat :** `pip-audit` ne trouve plus aucune vulnérabilité, et Trivy ne trouve plus aucune vulnérabilité haute ou critique corrigeable, ni dans le système de l'image ni dans les paquets Python.
+
+![pip-audit sans vulnérabilité](captures/j3-14-pip-audit-propre.png)
+
+![Trivy : image sans vulnérabilité haute ou critique](captures/j3-13-trivy-image-propre.png)
+
+### 3.11 Exception documentée (`.trivyignore`)
+
+Après correction, aucune vulnérabilité ne reste sans correctif applicable : **aucune vulnérabilité réelle n'est ignorée**. Le fichier `.trivyignore` contient une exception **fictive et commentée**, pour démontrer le format exigé par la règle **R8** :
+
+```
+# Identifiant   : CVE-2026-00000
+# Composant     : libexemple (image de base Debian)
+# Justification : aucun correctif publié par Debian ; la fonction vulnérable n'est pas
+#                 appelée par VinciTasks ; surveillance hebdomadaire par le scan planifié.
+# Validé par    : RSSI VinciTasks (validation fictive), le 2026-12-02
+# Expiration    : 2027-01-01 (30 jours)
+# CVE-2026-00000 exp:2027-01-01
+```
+
+La syntaxe `exp:` de Trivy fait **expirer automatiquement** l'exception : passé la date, la vulnérabilité redevient bloquante. La limite de 30 jours est ainsi appliquée par l'outil, et pas seulement par la procédure.
+
+### 3.12 Matrice de conformité PSSI
+
+| Règle | Contrôle automatisé | Où dans le pipeline | Preuve produite | Limite ou risque résiduel |
+|---|---|---|---|---|
+| **R1** Aucun secret dans le code ni l'historique ; révocation sous 24 h | gitleaks (historique complet), pre-commit gitleaks, Secret Protection et Push protection | Poste du développeur ; push ; `security.yml` › `secrets` sur chaque PR, chaque push et chaque lundi | Commit refusé ; push refusé ; rapport SARIF gitleaks ; `.gitleaksignore` daté | Les détecteurs ont des **faux négatifs** (§3.1) ; la **révocation sous 24 h** reste une procédure humaine, non automatisée |
+| **R2** Revue par une personne distincte et approbation tracée avant déploiement | Ruleset : PR obligatoire, 1 approbation, revue CODEOWNERS, pas d'auto-approbation ; environnement `production` avec reviewer obligatoire | GitHub (règles de `main`) ; `cd.yml` › `deploy-production` | Historique des PR et des revues ; journal des approbations de déploiement | Le propriétaire du dépôt a pu approuver lui-même des déploiements en production (§ Écarts) ; garantie complète seulement avec *Prevent self-review* et sans contournement administrateur |
+| **R3** Aucune vulnérabilité haute ou critique corrigeable en production | pip-audit, Trivy fs, Trivy image (`HIGH,CRITICAL`, `ignore-unfixed`) ; Dependabot | `security.yml` › `sca` et `image` (checks obligatoires) ; PR Dependabot hebdomadaires | Journaux des jobs ; PR Dependabot ; check bloquant | Une CVE publiée **après** le déploiement n'est vue qu'au prochain scan (hebdomadaire) ; l'image déjà en production n'est pas rescannée en continu |
+| **R4** Analyse de sécurité à chaque modification, anomalies moyennes ou plus bloquantes | Bandit `--severity-level medium` (bloquant) ; Semgrep `p/python` + `p/owasp-top-ten` (rapport) | `security.yml` › `bandit` et `sast`, sur chaque PR | Check Bandit ; alertes Semgrep dans Security › Code scanning | Semgrep **n'est pas bloquant** : une anomalie moyenne qu'il serait seul à voir ne bloque pas ; Bandit ne couvre que le Python |
+| **R5** Image minimale, non root, analysée avant publication | Trivy image ; `Dockerfile` (`python:3.12-slim`, `USER 10001`, multi-stage) | `security.yml` › `image` sur chaque PR, avant la fusion qui déclenche la publication | Check Image ; test `docker exec … id` (jour 2) | Le scan porte sur l'image construite en PR et non sur celle publiée par `cd.yml` (même `Dockerfile`, mais build distinct) ; aucune vérification automatique du non-root (à ajouter) |
+| **R6** SBOM produit et conservé pour chaque version | Trivy, format CycloneDX | `security.yml` › `image`, artefact `sbom-cyclonedx` | Fichier `sbom.cdx.json` archivé | SBOM produit dans `security.yml`, **pas** dans le job de release : il n'est pas attaché à chaque version publiée. Proposition : générer le SBOM dans `cd.yml` et l'ajouter aux assets de la release |
+| **R7** Moindre privilège, secrets dans un coffre | `permissions: {}` puis droits par job ; `persist-credentials: false` ; actions épinglées par SHA ; secrets d'environnement GitHub | Tous les workflows ; Settings › Environments | Fichiers de workflow (revus) ; secrets masqués dans les journaux | Pas de contrôle automatique empêchant de réintroduire des droits trop larges (proposition : règle Semgrep ou outil `zizmor`) |
+| **R8** Dérogation justifiée, validée par le RSSI, 30 jours maximum | `.trivyignore` avec `exp:` ; `.gitleaksignore` commenté | `security.yml` (lu par Trivy et gitleaks) ; revue CODEOWNERS des fichiers | Fichiers d'exception versionnés et datés | La **validation RSSI** n'est qu'un commentaire ; `.gitleaksignore` n'a pas d'expiration automatique. Proposition : rendre le RSSI code owner de ces fichiers |
+| **R9** Tests de sécurité dynamiques en recette avant production | **Non couverte** | – | – | **Non couverte.** Proposition : ajouter un job DAST (OWASP ZAP, scan de base) sur l'application déployée en recette, entre `deploy-recette` et `deploy-production` (objet du jour 4) |
+| **R10** Journaux et preuves conservés 90 jours | Rétention des artefacts `retention-days: 90` (SBOM) | `security.yml` › `image` | Artefacts horodatés ; historique des runs | Les autres artefacts (rapports JUnit, SARIF) gardent la rétention par défaut ; la conservation des journaux de runs dépend du paramètre du dépôt. Proposition : régler la rétention à 90 jours dans Settings › Actions et exporter les preuves vers un stockage dédié |
+
+**Synthèse :** 9 règles sur 10 sont couvertes, au moins partiellement, par un contrôle automatisé ; **R9 n'est pas couverte**. Les principaux risques résiduels sont humains (révocation, validation RSSI, approbation par une personne distincte) ou liés à la temporalité des scans (vulnérabilités publiées après le déploiement).
+
+### 3.13 Bilan Jour 3
 
 | Règle PSSI | Avant | Après |
 |---|---|---|
 | R1 – Aucun secret dans le code ni l'historique | 3 secrets en dur | Secrets externalisés et révoqués ; détection sur 3 niveaux |
-| R3 – Pas de vulnérabilité haute ou critique corrigeable | Non contrôlé | Détectée et bloquante (SCA, Image) – correction à mener |
-| R4 – Analyse de sécurité à chaque modification | Aucune | Semgrep + Bandit à chaque PR, Bandit bloquant dès la sévérité moyenne |
+| R3 – Pas de vulnérabilité haute ou critique corrigeable | Non contrôlé ; 14 vulnérabilités dans les dépendances, 1 haute dans l'image | Contrôle bloquant ; dépendances et image corrigées (0 vulnérabilité) |
+| R4 – Analyse de sécurité à chaque modification | Aucune ; 3 anomalies moyennes | Semgrep + Bandit à chaque PR, Bandit bloquant ; anomalies corrigées et couvertes par des tests |
 | R5 – Image minimale, non root, analysée | Minimale et non root (jour 2) | Analysée par Trivy avant publication |
 | R6 – SBOM par version | Absent | SBOM CycloneDX produit à chaque exécution |
 | R7 – Moindre privilège, secrets en coffre | Partiel | `permissions: {}`, droits par job, secrets d'environnement |
+| R8 – Dérogations encadrées | Aucun cadre | `.trivyignore` avec expiration automatique (format démontré) |
+| R9 – Tests dynamiques en recette | Non couverte | Non couverte – proposée pour le jour 4 (DAST) |
 | R10 – Preuves conservées 90 jours | Partiel | SBOM archivé 90 jours |
 
 **Difficultés rencontrées :**
@@ -539,3 +620,7 @@ Les alertes Semgrep sont consultables dans **Security › Code scanning**.
 | j3-08 | `j3-08-semgrep-tag-mobile.png` | Alerte Semgrep sur les tags d'actions mobiles |
 | j3-09 | `j3-09-checks-obligatoires.png` | Checks obligatoires de main |
 | j3-10 | `j3-10-securite-echec.png` | Pipeline de sécurité en échec sur le code actuel |
+| j3-11 | `j3-11-tests-securite-echec.png` | Tests de non-régression en échec sur l'ancien code |
+| j3-12 | `j3-12-tests-securite-succes.png` | Tests de non-régression au vert après correction |
+| j3-13 | `j3-13-trivy-image-propre.png` | Trivy : image sans vulnérabilité haute ou critique |
+| j3-14 | `j3-14-pip-audit-propre.png` | pip-audit sans vulnérabilité |
