@@ -1,0 +1,70 @@
+name: DAST
+
+on:
+  # Après chaque exécution du workflow CD sur main (recette déployée)
+  workflow_run:
+    workflows: ["CD"]
+    types: [completed]
+    branches: [main]
+  # Lancement manuel (bouton « Run workflow »)
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zap:
+    name: DAST (OWASP ZAP baseline)
+    # Seulement si le CD a réussi (ou en lancement manuel)
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # Le commit exact qui vient d'être déployé par le CD
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Construire et démarrer l'application (recette simulée)
+        run: |
+          docker build --build-arg APP_VERSION=dast -t vincitasks:dast .
+          docker run -d --name vincitasks-dast -p 8000:8000 vincitasks:dast
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::L'application ne répond pas"
+          exit 1
+
+      - name: Créer une tâche de test
+        run: |
+          curl -fsS -X POST http://localhost:8000/tasks \
+            -H "Content-Type: application/json" \
+            -d '{"title": "Tâche de test DAST"}'
+
+      - name: Scan OWASP ZAP (baseline)
+        run: |
+          chmod a+w "$PWD"
+          docker run --rm --network host -v "$PWD:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://localhost:8000/tasks -c zap-rules.tsv \
+            -r zap-rapport.html -J zap-rapport.json -I
+
+      - name: Résumé des alertes
+        if: always()
+        run: python3 scripts/resume_zap.py zap-rapport.json zap-rules.tsv >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Archiver le rapport ZAP (90 jours)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rapport-zap
+          path: |
+            zap-rapport.html
+            zap-rapport.json
+          retention-days: 90
