@@ -1,7 +1,10 @@
 # Politique DAST VinciTasks - regles OWASP ZAP du scan de base (zap-baseline)
 # Format : identifiant <TAB> niveau <TAB> (nom) <TAB> justification affichee dans le journal
 # FAIL = bloque le workflow DAST ; WARN = signale sans bloquer ; IGNORE = ecarte
-# Regle PSSI de reference : R9 (tests de securite dynamiques en recette). Revue : binome, 2026-12-03
-10021	FAIL	(X-Content-Type-Options Header Missing)	PSSI R9 : correctif simple (un en-tete) contre le MIME sniffing, donc bloquant
-10038	WARN	(Content Security Policy (CSP) Header Not Set)	PSSI R9 : API JSON, risque XSS faible ; signale en attendant la correction
-10049	IGNORE	(Non-Storable Content)	Informatif, aucune vulnerabilite : no-store est le comportement attendu
+# Regle PSSI de reference : R9 (tests de securite dynamiques en recette).
+# Decisions revues par le binome le 2026-12-03 apres le scan DAST #1 ; toute nouvelle alerte est WARN par defaut.
+10021	FAIL	(X-Content-Type-Options Header Missing)	PSSI R9 : corrige (nosniff) ; bloquant pour empecher toute regression
+10038	FAIL	(Content Security Policy (CSP) Header Not Set)	PSSI R9 : corrige (default-src 'none') ; passe de WARN a FAIL pour verrouiller le correctif
+90004	WARN	(Cross-Origin-Resource-Policy Header Missing or Invalid)	PSSI R9 : corrige (CORP same-origin) ; non bloquant car la regle couvre aussi COEP/COOP, sans objet pour une API JSON ; regression couverte par tests/test_en_tetes.py
+10063	WARN	(Permissions Policy Header Not Set)	PSSI R9 : risque faible accepte, seules les pages d'erreur HTML de Flask sont concernees et l'API n'utilise aucune fonctionnalite du navigateur ; a revoir si l'API sert du HTML
+10049	IGNORE	(Storable and Cacheable Content / Non-Storable Content)	Informatif, aucune vulnerabilite : no-store est le comportement attendu
