@@ -8,6 +8,9 @@ on:
     branches: [main]
   # Lancement manuel (bouton « Run workflow »)
   workflow_dispatch:
+  # Optimisation jour 4 : scan nocturne, même sans déploiement (nouvelles règles ZAP)
+  schedule:
+    - cron: "30 2 * * *"
 
 permissions: {}
 
@@ -18,8 +21,11 @@ concurrency:
 jobs:
   zap:
     name: DAST (OWASP ZAP baseline)
-    # Seulement si le CD a réussi (ou en lancement manuel)
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Après un CD : seulement s'il a réussi ET s'il a été déclenché par un push (jamais par une PR)
+    # Lancement manuel et nocturne : toujours
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -27,8 +33,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          # Le commit exact qui vient d'être déployé par le CD
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # Le commit exact qui vient d'être déployé par le CD.
+          # Exception Semgrep justifiée (revue 2026-12-03) : seul un CD lancé par un push sur main
+          # déclenche ce job (garde « if » ci-dessus), donc ce commit est déjà revu et fusionné ;
+          # le job n'a ni secret ni droit d'écriture.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }} # nosemgrep: yaml.github-actions.security.workflow-run-target-code-checkout.workflow-run-target-code-checkout
           persist-credentials: false
 
       - name: Construire et démarrer l'application (recette simulée)

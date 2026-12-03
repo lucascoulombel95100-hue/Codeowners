@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
+    # Optimisation jour 4 : une modification de documentation seule ne redéploie rien
+    # (les filtres de chemins ne s'appliquent pas aux tags)
+    paths-ignore: ["**/*.md", "captures/**", "docs/**"]
+
 permissions: {}
 
 env:
@@ -13,6 +17,7 @@ jobs:
   image:
     name: Build et publication de l'image
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
@@ -56,6 +61,7 @@ jobs:
     name: Déploiement recette
     needs: image
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: recette
     permissions:
       contents: read
@@ -84,6 +90,7 @@ jobs:
     name: Déploiement production
     needs: [image, deploy-recette]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: production
     permissions:
       contents: read
@@ -129,6 +136,7 @@ jobs:
     needs: deploy-production
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:

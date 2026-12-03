@@ -16,6 +16,7 @@ jobs:
   lint:
     name: Lint (ruff)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -32,8 +33,9 @@ jobs:
 
   test:
     name: Tests (Python ${{ matrix.python-version }})
-    needs: lint
+    # Optimisation jour 4 : plus de « needs: lint », lint et tests s'exécutent en parallèle
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     strategy:
@@ -52,7 +54,7 @@ jobs:
       - run: pytest --junitxml=rapport-tests.xml
       - name: Archiver le rapport JUnit
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rapport-tests-${{ matrix.python-version }}
           path: rapport-tests.xml
