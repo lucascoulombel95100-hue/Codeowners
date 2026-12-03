@@ -1,0 +1,7 @@
+# Politique DAST VinciTasks - regles OWASP ZAP du scan de base (zap-baseline)
+# Format : identifiant <TAB> niveau <TAB> (nom) <TAB> justification affichee dans le journal
+# FAIL = bloque le workflow DAST ; WARN = signale sans bloquer ; IGNORE = ecarte
+# Regle PSSI de reference : R9 (tests de securite dynamiques en recette). Revue : binome, 2026-12-03
+10021	FAIL	(X-Content-Type-Options Header Missing)	PSSI R9 : correctif simple (un en-tete) contre le MIME sniffing, donc bloquant
+10038	WARN	(Content Security Policy (CSP) Header Not Set)	PSSI R9 : API JSON, risque XSS faible ; signale en attendant la correction
+10049	IGNORE	(Non-Storable Content)	Informatif, aucune vulnerabilite : no-store est le comportement attendu
