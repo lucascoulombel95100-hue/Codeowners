@@ -33,7 +33,7 @@ def create_task():
     data = request.get_json(silent=True) or {}
     title = str(data.get("title", "")).strip()
     if not title:
-        return jsonify(error="Le champ 'title' est obligatoire"), 400
+        return jsonify(error="Le champ 'title' est obligatoire et ne peut pas être vide"), 400
     priority = str(data.get("priority", "normale")).strip().lower()
     if priority not in PRIORITES:
         return jsonify(error="priority doit valoir : basse, normale ou haute"), 400
