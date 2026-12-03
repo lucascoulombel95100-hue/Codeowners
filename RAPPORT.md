@@ -6,7 +6,7 @@
 |---|---|
 | **Formation** | Mastère DevOps M1 – Sup de Vinci, 2026-2027 |
 | **Module** | CI/CD |
-| **Auteurs** | Lucas Coulombel, LeBunnysh (binôme) |
+| **Auteurs** | Lucas Coulombel et Mathis (« LeBunnysh » sur GitHub), en binôme |
 | **Dépôt** | https://github.com/lucascoulombel95100-hue/Codeowners |
 | **Application** | VinciTasks – API Flask de gestion de tâches (SQLite) |
 
@@ -31,7 +31,9 @@ VinciTasks est une API Flask minimale (création, consultation, complétion et r
 
 - **encadrer les changements** : aucune modification n'atteint `main` sans relecture ni tests ;
 - **automatiser la vérification** : lint et tests à chaque Pull Request ;
-- **livrer en continu** : construire une image conteneur, la publier, puis la déployer en recette et en production avec une validation humaine avant la production.
+- **livrer en continu** : construire une image conteneur, la publier, puis la déployer en recette et en production avec une validation humaine avant la production ;
+- **sécuriser la chaîne** : secrets, code, dépendances et image contrôlés à chaque Pull Request ;
+- **vérifier et mesurer** : tester l'application en fonctionnement (DAST, IAST), mesurer le pipeline (durées, DORA, SLO) et tirer les leçons d'un échec réel.
 
 ## Synthèse
 
@@ -55,6 +57,12 @@ VinciTasks est une API Flask minimale (création, consultation, complétion et r
 | Failles corrigées avec tests de non-régression (échec puis succès) | ✅ | §3.9, captures j3-11, j3-12 |
 | Dépendances et image sans vulnérabilité, exception documentée | ✅ | §3.10, §3.11, captures j3-13, j3-14 |
 | Matrice de conformité PSSI | ✅ | §3.12 |
+| DAST OWASP ZAP après chaque déploiement, politique FAIL / WARN / IGNORE justifiée | ✅ | §4.1, captures j4-03, j4-06 |
+| En-têtes de sécurité et tests de non-régression (rescan au vert) | ✅ | §4.2, captures j4-04 à j4-06 |
+| Test IAST : échec sur le code de départ, succès après correction | ✅ | §4.3, captures j4-01, j4-02 |
+| Durées mesurées avant / après, 4 optimisations | ✅ | §4.4 |
+| Indicateurs DORA critiqués et SLO proposés | ✅ | §4.5 |
+| Analyse d'un échec réel (5 pourquoi) et contrôle ajouté | ✅ | §4.6, captures j4-07 à j4-10 |
 
 ---
 
@@ -589,7 +597,217 @@ La syntaxe `exp:` de Trivy fait **expirer automatiquement** l'exception : passé
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
 
-*À compléter.*
+Le jour 4 vérifie l'application **en fonctionnement** (DAST), verrouille les corrections par des **tests** (non-régression, IAST), **mesure** le pipeline (durées, DORA, SLO) et analyse un **échec réel** de la semaine.
+
+### 4.1 Analyse dynamique (DAST) avec OWASP ZAP
+
+Le workflow `.github/workflows/dast.yml` lance un scan **OWASP ZAP baseline** (exploration de l'API et analyse passive de chaque réponse).
+
+| Élément | Choix | Justification |
+|---|---|---|
+| Déclenchement | `workflow_run` à la fin du workflow **CD** sur `main` ; `workflow_dispatch` ; chaque nuit à 02:30 UTC | Tester exactement la version qui vient d'être déployée ; relance manuelle ; détecter les nouvelles règles ZAP sans attendre un déploiement |
+| Condition | Après un CD : seulement s'il a **réussi** et s'il a été lancé par un **push** (jamais par une PR) | Ne pas scanner une version qui n'est pas en production ; ne jamais exécuter de code non relu (voir l'alerte Semgrep ci-dessous) |
+| Cible | Image construite à partir du commit déployé (`workflow_run.head_sha`), démarrée sur le runner ; une tâche est créée avant le scan | La recette du TP est un conteneur éphémère sur le runner : le DAST reconstruit la même image. La tâche évite d'analyser une liste vide |
+| Politique | `zap-rules.tsv` : `FAIL`, `WARN` ou `IGNORE` par règle, avec une justification affichée dans le journal | Décision explicite, versionnée et relue en PR |
+| Preuves | Tableau des alertes dans le résumé du run (`scripts/resume_zap.py`) ; rapports HTML et JSON archivés **90 jours** | PSSI R10 ; lecture du résultat sans télécharger l'artefact |
+| Durcissement | `permissions: contents: read`, `persist-credentials: false`, actions épinglées par SHA, `timeout-minutes: 15`, `concurrency` | Même niveau que les autres workflows (jour 3) |
+
+**Scan avant correction** (DAST #1, capture j4-03) : lancé automatiquement **4 s** après la fin du CD #19 (commit `1feec00`), durée **1 min 14 s**, **en échec** : 5 alertes, dont une règle `FAIL`. Chaque alerte a reçu une décision justifiée ; toute alerte nouvelle reste `WARN` par défaut (visible, non bloquante) jusqu'à décision.
+
+| Règle ZAP | Alerte (risque) | Réponses concernées | Décision : scan #1 → politique corrigée | Justification (PSSI R9) |
+|---|---|---|---|---|
+| 10021 | `X-Content-Type-Options` absent (faible) | `/tasks` | `FAIL` → `FAIL` | Correctif d'un seul en-tête ; la règle reste bloquante pour empêcher toute régression |
+| 10038 | CSP absente (moyen) | `/`, `/sitemap.xml` : pages 404 HTML de Flask | `WARN` → **`FAIL`** | Risque XSS sur les pages HTML ; une fois `default-src 'none'` en place, la règle devient bloquante pour verrouiller le correctif |
+| 90004 | `Cross-Origin-Resource-Policy` absent (faible) | `/tasks` | `WARN` (défaut) → `WARN` | Corrigé (`same-origin`) ; non bloquante car la règle couvre aussi COEP/COOP, sans objet pour une API JSON ; la régression est couverte par `tests/test_en_tetes.py` |
+| 10063 | `Permissions-Policy` absent (faible) | `/`, `/robots.txt`, `/sitemap.xml` : pages 404 | `WARN` (défaut) → `WARN` | **Risque accepté** : seules les pages d'erreur HTML sont concernées et l'API n'utilise aucune fonctionnalité du navigateur ; à réévaluer si l'API sert un jour du HTML |
+| 10049 | Contenu stockable en cache (informatif) | 4 réponses | `IGNORE` → `IGNORE` | Information, pas une vulnérabilité ; après correctif, `no-store` est le comportement attendu |
+
+Le run signale aussi que `actions/checkout` et `actions/upload-artifact` ciblent Node.js 20, désormais déprécié : leur mise à jour est proposée par Dependabot (PR #25) et fait partie des prochaines étapes.
+
+**Une alerte Semgrep a bloqué notre propre PR.** À l'ouverture de la PR #38, Semgrep a signalé `workflow-run-target-code-checkout` sur `dast.yml` : un workflow `workflow_run` qui récupère le code du run déclencheur peut exécuter le code d'une PR externe avec les secrets du dépôt (attaque *pwn request*). La règle « conversations résolues » du ruleset a bloqué la fusion jusqu'à une décision. Analyse : le workflow **CD** ne se déclenche que sur un push vers `main` et `workflow_run` est filtré sur `main` ; le commit analysé a donc déjà été relu et fusionné, et le job DAST n'a ni secret ni droit d'écriture. Décision : alerte rejetée comme **faux positif**, avec justification. Dans la PR suivante, la garantie est rendue explicite dans le code (`github.event.workflow_run.event == 'push'`) et l'exception est documentée sur la ligne concernée (`# nosemgrep:` + commentaire), comme une dérogation PSSI R8 : visible, justifiée et relue.
+
+### 4.2 Correction et non-régression : en-têtes de sécurité
+
+Les en-têtes sont ajoutés par un hook `@app.after_request` déclaré dans `create_app` (`app/__init__.py`). Déclaré sur l'application et non sur le blueprint, il s'applique **à toutes les réponses**, y compris les erreurs 404, 405 et 500 produites par Flask, que ZAP analyse aussi (`robots.txt`, `sitemap.xml`).
+
+| En-tête | Valeur | Protection |
+|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | Le navigateur respecte le `Content-Type` annoncé (pas de *MIME sniffing*) |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'` | Une API JSON ne charge aucune ressource, ne s'affiche jamais dans un cadre et ne soumet aucun formulaire |
+| `Cache-Control` | `no-store` | Les données des tâches ne sont conservées par aucun cache |
+| `X-Frame-Options` | `DENY` | Clickjacking, pour les navigateurs anciens |
+| `Referrer-Policy` | `no-referrer` | Aucune URL de l'API transmise à un site tiers |
+| `Cross-Origin-Resource-Policy` | `same-origin` | Les réponses ne peuvent pas être chargées par une autre origine |
+
+**Démarche TDD.** `tests/test_en_tetes.py` vérifie ces en-têtes sur **8 réponses** de natures différentes : 200, 201, 400, 404 applicative, 404 produite par Flask (page HTML), 405. Écrit avant le correctif, il échoue sur les 8 cas (capture j4-04) ; après le correctif, les 8 cas passent et la suite complète aussi (capture j4-05).
+
+**Rescan** (DAST #2, capture j4-06) : lancé automatiquement après le CD #20, **succès** en 1 min 12 s. Les alertes 10021, 10038 et 90004 ont disparu ; il reste **10063** `Permissions-Policy` (`WARN`, risque accepté et justifié) et **10049**, devenue « Non-Storable Content » (`IGNORE`) : c'est justement la preuve que `no-store` est appliqué. Une fois le correctif en place, la politique `zap-rules.tsv` est durcie : 10038 passe de `WARN` à `FAIL` pour verrouiller la CSP, 90004 et 10063 reçoivent une décision explicite au lieu du `WARN` par défaut. La CSP déclare aussi `form-action` et `base-uri`, qui n'héritent pas de `default-src` : aucune alerte 10055 (CSP incomplète) n'apparaît.
+
+**Défense en profondeur :** le DAST détecte après le déploiement ; le test d'en-têtes, exécuté par la CI (check obligatoire), bloque une régression **dès la Pull Request**.
+
+### 4.3 IAST : test de sécurité instrumenté
+
+**Principe.** Le test remplace la connexion SQLite par une **sonde** qui intercepte chaque appel à `execute()`, le « puits » SQL. Chaque entrée envoyée par le test contient un **marqueur** (`ZZTAINTZZ`). Si le marqueur apparaît dans le **texte** de la requête, et non dans les paramètres liés, la donnée utilisateur a traversé l'application jusqu'au SQL sans paramétrage : l'injection est possible et le test échoue. On observe ainsi le flux réel *requête HTTP → code → requête SQL*, à l'exécution.
+
+**Preuves.**
+
+| Code testé | Résultat | Détail |
+|---|---|---|
+| Code de départ (`df22169`, via `git switch --detach`) | ❌ 1 échec sur 3 (capture j4-01) | La recherche exécute `SELECT * FROM tasks WHERE title LIKE '%ZZTAINTZZ%'` : la saisie est concaténée dans la requête |
+| Code corrigé (jour 3) | ✅ 3 réussites sur 3 (capture j4-02) | `WHERE title LIKE ?` : le marqueur voyage dans un paramètre lié |
+
+**Ce que l'IAST ne voit pas dans VinciTasks.**
+
+| Faille du code de départ | Détectée ? | Pourquoi |
+|---|---|---|
+| Injection SQL dans la recherche | ✅ Oui | Puits instrumenté, marqueur visible dans le texte SQL |
+| Désérialisation YAML dangereuse (`yaml.load`) | ❌ Non | Seul le puits SQL est sondé ; le marqueur arrive ensuite dans un paramètre lié, le test passe |
+| Secrets en dur (`config.py`) | ❌ Non | Aucun flux de données : c'est une propriété du code source (gitleaks, jour 3) |
+| `debug=True` et écoute sur `0.0.0.0` (`wsgi.py`) | ❌ Non | Configuration, et les tests n'exécutent pas `wsgi.py` (Bandit, jour 3) |
+| En-têtes de sécurité absents | ❌ Non | Propriété de la réponse HTTP (DAST, §4.1) |
+| Dépendances vulnérables | ❌ Non | Relève de la SCA (pip-audit, Trivy) |
+| Chemins non exercés par les tests | ❌ Non | L'IAST ne voit que ce que les tests exécutent : sa portée dépend de la couverture |
+| Marqueur transformé (encodage, troncature) | ⚠️ Faux négatif possible | La détection repose sur la présence exacte du marqueur |
+
+Les quatre familles sont complémentaires : **SAST** (code), **SCA** (dépendances), **DAST** (application vue de l'extérieur), **IAST** (flux observé de l'intérieur).
+
+### 4.4 Performance du pipeline
+
+**Mesures avant optimisation** (API GitHub Actions, du 1er au 3 décembre, durée entre le démarrage et la fin de l'exécution) :
+
+| Workflow | Exécutions | Durée médiane | Étape la plus longue |
+|---|---|---|---|
+| CI | 77 | 31 s | Lint **puis** tests (`needs: lint`) : les deux phases s'enchaînent |
+| Sécurité (pipeline complet) | 19 | 48 s (37 à 136 s) | Semgrep : démarrage du conteneur et envoi SARIF (jusqu'à 56 s) |
+| CD | 18 | ≈ 60 s de calcul + attente d'approbation (de 2 min à 21 h) | Build et publication de l'image (≈ 30 s) |
+| DAST | 1 | 72 s (job) | Démarrage de ZAP et exploration (`zap-baseline.py`) |
+
+**Optimisations appliquées et gains mesurés :**
+
+| Workflow | Durée avant | Optimisation | Durée après |
+|---|---|---|---|
+| CI | 31 s (77 exécutions) | Lint et tests **en parallèle** (suppression de `needs: lint`) ; `timeout-minutes: 10` | **20 s** en médiane sur 7 exécutions (−35 %) ; **15 à 17 s** quand les runners sont libres (PR #39, `main`), 30 à 38 s pendant la rafale de 5 PR Dependabot simultanées |
+| Sécurité | 48 s ; une analyse obsolète va à son terme (ex. #41 et #42 en parallèle sur la PR du rapport J3) | `concurrency` + `cancel-in-progress` ; `timeout-minutes` par job | 43 s par exécution (7 exécutions) : inchangé, comme attendu ; une analyse obsolète est désormais annulée : le gain porte sur les minutes de runner, pas sur la durée |
+| CD | ≈ 60 s + une demande d'approbation, **même pour un commit de documentation** | `paths-ignore` (`**/*.md`, `captures/**`, `docs/**`) ; `timeout-minutes` | **0 s** pour un commit de documentation : ni build, ni déploiement, ni approbation (vérifiable à la fusion de la PR de ce rapport : seuls CI et Sécurité s'exécutent) |
+| DAST | 72 s (DAST #1) | Hérite du `paths-ignore` du CD ; scan **nocturne** ; `timeout-minutes: 15` | 68 s par exécution (DAST #2) ; **0 s** pour un commit de documentation ; une régression est vue sous 24 h, même sans déploiement |
+
+**Arbitrages :**
+
+- **Lint et tests en parallèle.** Le jour 1 privilégiait l'échec rapide (`needs: lint`). La mesure montre que l'enchaînement retarde **chaque** PR, alors qu'un échec de lint est rare : le surcoût d'un test inutile (≈ 25 s de runner) est préférable à l'attente systématique.
+- **`paths-ignore` réservé au CD.** CI et Sécurité portent des **checks obligatoires** : un workflow ignoré ne publie aucun statut et la PR resterait bloquée « en attente ». Si besoin, il faudrait filtrer au niveau des jobs (un job sauté compte comme réussi).
+- **`timeout-minutes`.** Sans limite, un job bloqué (ZAP qui ne répond plus, par exemple) consomme jusqu'à **6 h** de runner ; il est désormais arrêté après 10 à 15 min.
+- **Optimisation écartée : cache de couches Docker (`type=gha`) dans le job Image de Sécurité.** Il exige `setup-buildx-action`, qui prend 8 à 9 s dans le CD, pour un build de 8 à 11 s : gain nul, voire négatif, sur une image de cette taille. Le CD l'utilise déjà (19 à 47 % du build servi par le cache).
+
+### 4.5 Indicateurs DORA et SLO
+
+Sortie du script `scripts/dora.py --jours 7` (non modifié), le 3 décembre 2026 à 11 h 22 :
+
+```text
+=== Indicateurs DORA sur 7 jours ===
+Fréquence de déploiement : 11, soit 1.57 par jour
+Délai de mise en production : médiane 4.7 min
+Taux d'échec des changements : 33 % (1 rollback(s))
+Temps de restauration (rollback) : médiane 0.4 min
+
+=== Performance de la CI (76 exécutions) ===
+Durée médiane : 0.5 min, p95 : 0.9 min
+Taux de succès : 93 %
+SLO 95 % des CI < 10 min : respecté
+```
+
+> Le script interroge GitHub via la CLI `gh`. Dans notre environnement d'exécution, `gh` n'étant pas authentifié, il a été remplacé par une passerelle minimale qui renvoie les mêmes champs depuis l'API REST publique du dépôt : les données et le calcul sont identiques.
+
+**Critique des hypothèses :**
+
+| Indicateur | Hypothèse du script | Biais constaté | Correction proposée |
+|---|---|---|---|
+| Fréquence de déploiement | 1 déploiement = 1 CD réussi | Les CD déclenchés par les tags `v1.0.0` et `v1.1.0` redéploient un commit déjà en production : 3 des 11 déploiements sont des doublons. Les rollbacks, qui sont aussi des déploiements, ne sont pas comptés | Compter les mises en production d'un **digest différent** |
+| Délai de mise en production | Date du commit → fin du CD réussi | La date retenue est celle du **commit de fusion**, pas du premier commit de la PR : le délai est sous-estimé. Il inclut en revanche l'attente d'approbation (21 h pour le CD #9), que la médiane masque | Partir du premier commit de la PR ; distinguer temps machine et attente humaine |
+| Taux d'échec des changements | CD en échec + rollbacks, rapportés aux CD terminés | Les 4 échecs sont des **erreurs de pipeline** (3 arrêtées en recette) et non des incidents de production ; le rollback était un exercice ; les CD annulés sont exclus | Ne compter que les mises en production qui ont dégradé le service (incident, rollback, correctif urgent) |
+| Temps de restauration | Durée du workflow de rollback | 0,4 min = exécution seule ; ignore la détection et la décision. Mesuré de la décision au test de fumée (jour 2) : **1 min 47** | Mesurer de la détection (alerte) au retour à la normale |
+| Performance de la CI | Création → fin de chaque exécution | Inclut la file d'attente ; mélange PR, `main` et Dependabot | Séparer par type d'événement |
+| SLO de la CI | 95 % des CI < 10 min | Trop lâche : avec un p95 de 0,9 min, une dérive ne serait visible qu'après une multiplication par 10 | Voir ci-dessous |
+
+La fenêtre de 7 jours couvre une période atypique (TP : de nombreuses fusions en peu de temps) ; les valeurs ne sont pas représentatives d'un rythme de production.
+
+**SLO proposés :**
+
+| Service | SLI | Objectif | Fenêtre | Budget d'erreur |
+|---|---|---|---|---|
+| Retour développeur (CI) | Durée des exécutions CI sur PR | 95 % < 2 min | 7 jours glissants | 5 % des exécutions (mesuré : p95 = 0,9 min) |
+| Livraison | Délai fusion → production, **hors attente d'approbation** | 90 % < 10 min | 30 jours | 10 % des déploiements |
+| API en production | Sonde `/health` répondant 200 (chaque minute) | 99,5 % | 30 jours | 3 h 36 min d'indisponibilité par mois |
+| Vulnérabilités | Vulnérabilité HIGH/CRITICAL corrigeable présente en production | 0 au-delà de 7 jours | Continue | – |
+
+Le budget d'erreur sert de règle de décision : tant qu'il n'est pas consommé, on livre ; s'il est épuisé, on priorise la fiabilité.
+
+### 4.6 Analyse d'un échec réel : le CD #14 en production
+
+**Symptôme** (capture j4-09). Le 2 décembre, le job **« Déploiement production »** du CD #14 échoue : `docker: invalid reference format`, code 125. La recette était verte et la mise en production avait été approuvée ; la relance donne le même résultat. Le journal montre `bash scripts/deploy.sh production "..."` : docker reçoit trois points de suspension au lieu de la référence de l'image.
+
+**Composant défaillant :** la configuration du pipeline (`cd.yml`, job `deploy-production`), et non le code de l'application.
+
+**Chronologie (2 décembre, heure de Paris) :**
+
+| Heure | Événement |
+|---|---|
+| 13:39 | Commit `9768e69` (externalisation des secrets) : la ligne de déploiement production devient `deploy.sh production "..."` |
+| 13:56 → 14:29 | CD #10 à #12 : échec **en recette** (`-e SECRET_KEY` placé après l'image, capture j4-10) ; la production n'est jamais atteinte |
+| 14:33 | CD #13 : recette verte, production jamais approuvée |
+| 15:14 | CD #14 : recette verte, production approuvée → `invalid reference format` ; relance à 15:17, même échec |
+| 15:38 | CD #15 (PR #22) : référence `"$IMAGE_REF"` restaurée, production verte |
+
+Le pipeline de production est resté bloqué **24 minutes** (15:14 → 15:38) ; le défaut était latent depuis **1 h 35** (13:39 → 15:14).
+
+**Les 5 pourquoi :**
+
+1. **Pourquoi le déploiement en production a-t-il échoué ?** `docker run` a reçu `...` comme nom d'image.
+2. **Pourquoi `...` ?** Lors de l'externalisation des secrets, la ligne de déploiement production a été réécrite à partir d'un exemple abrégé ; le texte de remplacement est resté.
+3. **Pourquoi l'erreur n'a-t-elle pas été arrêtée avant la fusion ?** Le workflow CD ne s'exécute qu'après la fusion ; la revue n'a pas relevé la ligne ; `deploy.sh` ne vérifie pas ses entrées.
+4. **Pourquoi n'est-elle apparue que 1 h 35 plus tard ?** Les CD précédents échouaient déjà en recette à cause d'un autre défaut : un défaut en masquait un autre.
+5. **Pourquoi la recette, verte au CD #13, n'a-t-elle rien prouvé ?** Les jobs recette et production **dupliquent** leurs étapes : la recette n'exécute pas la même ligne que la production.
+
+**Cause racine :** une logique de déploiement **dupliquée** entre recette et production, et un script de déploiement **sans validation d'entrée**. L'erreur humaine (copie d'un exemple) n'a rencontré aucun contrôle avant la production. Aggravant : `deploy.sh` supprimait le conteneur en place **avant** d'échouer ; sur un vrai serveur, la production aurait été coupée.
+
+**Correctif :** `"$IMAGE_REF"` (commit `f55333d`, PR #22).
+
+**Contrôle ajouté (jour 4) :**
+
+- `scripts/deploy.sh` valide ses entrées **avant toute action** : environnement `recette` ou `production`, image de notre registre `ghcr.io` désignée par digest `@sha256:<64 caractères>` (déploiement) ou par version `X.Y.Z` (retour arrière). Sinon : message explicite et code 2, sans toucher au conteneur en place.
+- `tests/test_deploy.py` (8 cas, exécutés par la CI obligatoire) : `...`, chaîne vide, tag mobile `latest`, digest tronqué, autre registre, environnement inconnu → refusés ; digest et version → acceptés (docker est remplacé par un faux exécutable). Avant le correctif : 6 échecs (capture j4-07) ; après : 8 réussites (capture j4-08).
+
+**Amélioration proposée :** un seul workflow de déploiement réutilisable (`workflow_call`), paramétré par l'environnement, pour que la recette exécute exactement le code de la production.
+
+### 4.7 Matrice de conformité PSSI – mise à jour
+
+| Règle | Évolution au jour 4 | Couverture |
+|---|---|---|
+| **R2** Revue distincte | Les PR #38 et #39 ont été approuvées par Mathis, mais les mises en production des CD #19 et #20 l'ont été par le propriétaire du dépôt, auteur des PR : l'écart du jour 2 persiste tant que *Prevent self-review* n'est pas activé sur l'environnement `production` et que Mathis n'en est pas relecteur | Partielle |
+| **R4** Analyse à chaque modification | Semgrep, pourtant non bloquant, a bloqué la PR #38 via la résolution obligatoire des conversations : la décision (faux positif) est tracée | Couverte |
+| **R8** Dérogations | Nouvelle dérogation `nosemgrep` justifiée et relue ; comme `.gitleaksignore`, elle n'expire pas automatiquement | Partielle |
+| **R9** Tests dynamiques en recette | **Désormais couverte** : DAST ZAP après chaque CD réussi et chaque nuit, bloquant sur les règles `FAIL` ; non-régression des en-têtes en CI. Limite : le scan s'exécute **après** la production (déclenchement `workflow_run`). Proposition : appeler le DAST (`workflow_call`) entre `deploy-recette` et `deploy-production` | Partielle → couverte après la proposition |
+| **R10** Preuves 90 jours | Rapports ZAP HTML et JSON archivés 90 jours ; résumé dans chaque run | Partielle (journaux et rapports JUnit à la rétention par défaut) |
+
+### 4.8 Bilan Jour 4
+
+| Objectif | Avant | Après |
+|---|---|---|
+| Tests dynamiques (R9) | Aucun | DAST ZAP après chaque déploiement et chaque nuit, politique justifiée, rapports 90 jours |
+| En-têtes de sécurité | Absents | 6 en-têtes sur toutes les réponses, 8 tests de non-régression |
+| Injection SQL | Corrigée au jour 3 (tests fonctionnels) | Prouvée par un test IAST, en échec sur le code de départ |
+| Déploiement | Entrées non vérifiées, conteneur supprimé avant l'échec | Entrées validées avant toute action, 8 tests |
+| Performance | Mesurée ponctuellement | Mesurée, optimisée (4 leviers) et suivie par des SLO |
+
+**Difficultés rencontrées :**
+
+| Problème | Cause | Résolution |
+|---|---|---|
+| Fusion de la PR #38 bloquée | Alerte Semgrep sur `dast.yml` + conversations obligatoires | Analyse : faux positif ; rejet justifié ; garde `push` et exception documentée |
+| `gh` non authentifié pour le script DORA | Environnement d'exécution | Passerelle vers l'API REST publique, mêmes données |
+| Avertissement « Node.js 20 is deprecated » dans le DAST | `actions/checkout` et `actions/upload-artifact` épinglées sur des versions ciblant Node.js 20 | Mise à jour proposée par Dependabot (PR #25), à valider avec les checks |
+| La recette n'existe que pendant le job CD | Conteneur éphémère sur le runner du CD | Le DAST reconstruit l'image du commit déployé et la démarre sur son propre runner |
+
+**Prochaines étapes :** DAST entre recette et production (`workflow_call`) ; `zap-api-scan` à partir d'une spécification OpenAPI (le scan de base ne découvre que `/tasks`) ; image ZAP et actions Docker épinglées par digest ; déploiement factorisé ; SBOM attaché à chaque release ; temps de restauration mesuré depuis la détection.
 
 ---
 
@@ -624,3 +842,13 @@ La syntaxe `exp:` de Trivy fait **expirer automatiquement** l'exception : passé
 | j3-12 | `j3-12-tests-securite-succes.png` | Tests de non-régression au vert après correction |
 | j3-13 | `j3-13-trivy-image-propre.png` | Trivy : image sans vulnérabilité haute ou critique |
 | j3-14 | `j3-14-pip-audit-propre.png` | pip-audit sans vulnérabilité |
+| j4-01 | `j4-01-iast-echec-code-depart.png` | Test IAST en échec sur le code de départ (`df22169`) |
+| j4-02 | `j4-02-iast-succes-code-corrige.png` | Test IAST au vert sur le code corrigé |
+| j4-03 | `j4-03-dast-avant-echec.png` | DAST #1 : 5 alertes, échec sur la règle FAIL |
+| j4-04 | `j4-04-en-tetes-tdd-rouge.png` | Test des en-têtes écrit avant le correctif : 8 échecs |
+| j4-05 | `j4-05-en-tetes-tdd-vert.png` | Après le correctif : 8 réussites, en-têtes visibles |
+| j4-06 | `j4-06-dast-apres-succes.png` | DAST après correctif : aucune règle FAIL |
+| j4-07 | `j4-07-deploy-controle-rouge.png` | Tests de `deploy.sh` avant le contrôle : 6 cas invalides acceptés |
+| j4-08 | `j4-08-deploy-controle-vert.png` | Après le contrôle : 8 réussites, `...` refusé |
+| j4-09 | `j4-09-incident-cd14-production.png` | Symptôme de l'incident : CD #14, `invalid reference format` |
+| j4-10 | `j4-10-incident-cd12-recette-masque.png` | CD #12 : l'échec en recette qui masquait le défaut |
